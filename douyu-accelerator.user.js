@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Douyu Accelerator
 // @namespace    https://github.com/whisperers26/DouyuAccelerator
-// @version      0.1.1
+// @version      0.1.2
 // @description  Stops 1080p60/2K stutter on Douyu video replays: downloads upcoming segments in parallel so the CDN edge has them cached before the player asks.
 // @author       whisperers26
 // @match        https://v.douyu.com/show/*
@@ -86,13 +86,15 @@
   }
 
   // Which segments to start downloading and which in-flight downloads to abort.
-  // The window runs from just after the segment the player will fetch next (the one at the
-  // end of its buffer) to the segment `aheadSec` past the playhead.
+  // The window runs from the segment the player will fetch next (the one at the end of its
+  // buffer) to the segment `aheadSec` past the playhead. The next one is included because
+  // after a seek it is cold: the player's own request times out after 12 s and starts over,
+  // while ours keeps the edge filling it, and the player's retry finishes when the fill does.
   function planDownloads(p) {
     const { segments, currentTime, bufferedEnd, aheadSec, concurrency, done, inflight, failures, maxAttempts } = p;
     if (!segments.length) return { start: [], abort: [] };
     const current = segmentIndexAt(segments, currentTime);
-    const from = segmentIndexAt(segments, Math.max(currentTime, bufferedEnd)) + 1;
+    const from = segmentIndexAt(segments, Math.max(currentTime, bufferedEnd));
     const to = segmentIndexAt(segments, currentTime + aheadSec);
 
     const abort = [...inflight].filter((i) => i < current || i > to).sort((a, b) => a - b);
