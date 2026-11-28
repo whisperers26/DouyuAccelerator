@@ -18,7 +18,12 @@
 
   const TAG = '[douyu-accelerator]';
   const STORAGE_KEY = 'douyuAccelerator';
-  const DEFAULTS = Object.freeze({ enabled: true, aheadSec: 90, concurrency: 6 });
+  const DEFAULTS = Object.freeze({ enabled: true, aheadSec: 90, concurrency: 3 });
+  // The CDN only speaks HTTP/1.1 and Chrome opens at most 6 connections per host. Our
+  // downloads must leave room for the player's own segment and playlist requests: a player
+  // request queued behind ours hits its 12 s timeout, and after 5 failed attempts the player
+  // gives up and restarts the video.
+  const MAX_CONCURRENCY = 4;
   const MAX_ATTEMPTS = 3;
   const TICK_MS = 1000;
 
@@ -117,7 +122,7 @@
     return {
       enabled: typeof saved.enabled === 'boolean' ? saved.enabled : DEFAULTS.enabled,
       aheadSec: clampNumber(saved.aheadSec, 10, 600, DEFAULTS.aheadSec),
-      concurrency: clampNumber(saved.concurrency, 1, 16, DEFAULTS.concurrency),
+      concurrency: clampNumber(saved.concurrency, 1, MAX_CONCURRENCY, DEFAULTS.concurrency),
     };
   }
 
