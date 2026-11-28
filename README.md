@@ -56,8 +56,10 @@ localStorage.douyuAccelerator = JSON.stringify({ aheadSec: 90, concurrency: 3 })
 
 - Only Douyu video replays (`v.douyu.com/show/...`), not live rooms. Live rooms have several CDN
   lines and a 线路 menu of their own.
-- The first few seconds after you open a video or seek still come from a cold edge, so expect
-  one short stall there.
+- Right after you open a video or seek to a part nobody has watched, the first segment still
+  comes from a cold edge, which fills one file at about 5 Mbps however it is asked. At 2K60
+  expect 20–30 seconds and a couple of short stalls before it plays smoothly; 1080p60 is
+  quicker.
 - It cannot make the edge pull from China faster than it does. On a replay nobody has watched,
   that was about 10 Mbps in total in one test, just above what 2K60 needs (about 9.5 Mbps). 2K60
   then plays but with little buffer to spare; pausing for a minute after you start or seek
