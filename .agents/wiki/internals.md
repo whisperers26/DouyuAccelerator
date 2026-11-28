@@ -47,6 +47,21 @@ So there is no line to switch to, unlike Bilibili's interchangeable `upos-*` mir
   and 6 at once gave 9.5, 11.3 and about 11 Mbps in total. 2K60 segments average 7.2 MB per 6 s
   (9.6 Mbps), so on that day 2K60 was just sustainable and no setting would give more headroom.
 
+## After a seek (measured 2026-11-28, 2K60, fresh positions)
+
+- The edge fills a cold file from China once, front to back, at about 5–6 Mbps. Byte ranges
+  (`Range` works, 206; `HEAD` returns `content-length` at once) do not speed that up: 4
+  parallel ranges of one 6 MB segment finished at 2, 4, 7 and 8 s, each when the fill reached
+  it. After that the whole file was warm (1.6 s).
+- Each extra cold file in flight slows the others (one cold 9.7 MB segment took 27 s while 3
+  other downloads ran). But one at a time is slower than 2K60 plays, so after a seek with only
+  1 download the video never built a buffer: parallel downloads are required.
+- Time to the first smooth frame after a seek: v0.1.1 (skipped the segment the player needs
+  next) 38 s; v0.1.2 (downloads it too) 28 s and 20 s. Without the script the first frame came
+  at 6 s but it stuttered for the whole minute.
+- The edge did not always hand a waiting player request the result of our finished fill: once
+  the player's second attempt timed out at 13 s although our copy had finished 8 s earlier.
+
 ## Why it stutters
 
 | Segment state on the CDN edge | Throughput (one request) |
