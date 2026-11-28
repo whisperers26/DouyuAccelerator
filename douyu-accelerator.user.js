@@ -43,6 +43,21 @@
     return /(^|\.)douyucdn\d*\.cn$/.test(u.hostname) && /\.m3u8$/.test(u.pathname);
   }
 
+  // Which playlist a new resource entry asks us to load, or null. Our own fetch of a playlist
+  // leaves a resource entry too; `ownFetches` counts those not seen yet so they are skipped.
+  // Otherwise two playlists seen close together (a quality switch) would make us reload them
+  // in turn forever, each reload cancelling every download.
+  function playlistToLoad(name, currentUrl, ownFetches) {
+    if (!isPlaylistUrl(name)) return null;
+    const own = ownFetches.get(name) || 0;
+    if (own > 0) {
+      if (own === 1) ownFetches.delete(name);
+      else ownFetches.set(name, own - 1);
+      return null;
+    }
+    return name === currentUrl ? null : name;
+  }
+
   // Signed URLs carry the viewer's device id and a signature in the query: never log them.
   function redactUrl(url) {
     return String(url).split('?')[0];
@@ -132,7 +147,7 @@
     };
   }
 
-  const core = { DEFAULTS, isPlaylistUrl, redactUrl, parsePlaylist, segmentIndexAt, planDownloads, readConfig };
+  const core = { DEFAULTS, isPlaylistUrl, playlistToLoad, redactUrl, parsePlaylist, segmentIndexAt, planDownloads, readConfig };
 
   if (typeof module === 'object' && module && module.exports) {
     module.exports = core;
@@ -284,6 +299,7 @@
 
     const state = {
       playlistUrl: null,
+      ownFetches: new Map(), // playlist URL -> our fetches whose resource entry is not seen yet
       segments: [],
       generation: 0,
       done: new Set(),
@@ -305,6 +321,7 @@
       const generation = ++state.generation;
       state.playlistUrl = url;
       state.segments = [];
+      state.ownFetches.set(url, (state.ownFetches.get(url) || 0) + 1);
       try {
         const res = await win.fetch(url, { cache: 'no-store' });
         const segments = parsePlaylist(await res.text(), url);
@@ -391,8 +408,8 @@
     }
 
     function onResource(name) {
-      if (name === state.playlistUrl || !isPlaylistUrl(name)) return;
-      loadPlaylist(name);
+      const url = playlistToLoad(name, state.playlistUrl, state.ownFetches);
+      if (url) loadPlaylist(url);
     }
 
     function safe(fn) {
