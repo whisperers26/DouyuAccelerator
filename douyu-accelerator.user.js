@@ -18,12 +18,14 @@
 
   const TAG = '[douyu-accelerator]';
   const STORAGE_KEY = 'douyuAccelerator';
-  const DEFAULTS = Object.freeze({ enabled: true, aheadSec: 90, concurrency: 3 });
-  // The CDN only speaks HTTP/1.1 and Chrome opens at most 6 connections per host. Our
-  // downloads must leave room for the player's own segment and playlist requests: a player
-  // request queued behind ours hits its 12 s timeout, and after 5 failed attempts the player
-  // gives up and restarts the video.
-  const MAX_CONCURRENCY = 4;
+  // Each cold download gets about 3 Mbps from the edge, so 6 at once (~17 Mbps) stay ahead of
+  // 2K60 (~10 Mbps). The CDN only speaks HTTP/1.1 and Chrome opens at most 6 connections per
+  // host per connection pool: 6 fit in the download frame's own pool.
+  const DEFAULTS = Object.freeze({ enabled: true, aheadSec: 90, concurrency: 6 });
+  const MAX_CONCURRENCY = 6;
+  // Downloading in the page instead shares the pool with the player and must leave it room:
+  // a player request queued behind ours hits its 12 s timeout, and after 5 failed attempts
+  // the player gives up and restarts the video.
   const MAX_PAGE_CONCURRENCY = 4;
   const FRAME_TIMEOUT_MS = 5000;
   const MAX_ATTEMPTS = 3;

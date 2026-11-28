@@ -12,15 +12,15 @@ test('ignores stored text that is not JSON', () => {
   assert.deepEqual(readConfig('[1,2]'), DEFAULTS);
 });
 
-test('defaults to 3 downloads at once', () => {
-  assert.equal(DEFAULTS.concurrency, 3);
+test('defaults to 6 downloads at once', () => {
+  assert.equal(DEFAULTS.concurrency, 6);
 });
 
 test('takes valid overrides and clamps them', () => {
   assert.deepEqual(readConfig('{"aheadSec":120,"concurrency":2}'), { ...DEFAULTS, aheadSec: 120, concurrency: 2 });
-  // The CDN speaks HTTP/1.1 and Chrome opens 6 connections per host: leave 2 for the player.
-  assert.equal(readConfig('{"concurrency":6}').concurrency, 4);
-  assert.equal(readConfig('{"concurrency":100}').concurrency, 4);
+  // The CDN speaks HTTP/1.1 and Chrome opens 6 connections per host per pool.
+  assert.equal(readConfig('{"concurrency":7}').concurrency, 6);
+  assert.equal(readConfig('{"concurrency":100}').concurrency, 6);
   assert.equal(readConfig('{"concurrency":0}').concurrency, 1);
   assert.equal(readConfig('{"aheadSec":1}').aheadSec, 10);
   assert.equal(readConfig('{"aheadSec":"lots"}').aheadSec, DEFAULTS.aheadSec);
