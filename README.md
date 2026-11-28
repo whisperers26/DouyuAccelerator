@@ -12,9 +12,9 @@ segment at a time, so it keeps running out of buffer. Your own connection is not
 once a segment is cached at the edge, it arrives at 100+ Mbps.
 
 There is no faster line to switch to (Douyu offers no other CDN for video), so the script does
-the other thing that works: while you watch, it downloads the next 90 seconds of segments, six
-at a time, so the edge has them cached by the time the player asks. Six slow downloads at once
-add up to more than enough.
+the other thing that works: while you watch, it downloads the next 90 seconds of segments, three
+at a time, so the edge has them cached by the time the player asks. A few slow downloads at once
+add up to more than one.
 
 Measured on a 2-hour 1080p60 replay, 40 seconds of playback from a part nobody had watched:
 
@@ -41,13 +41,13 @@ The defaults suit 1080p60 and 2K. To change them, run this in the browser consol
 `v.douyu.com` page and reload:
 
 ```js
-localStorage.douyuAccelerator = JSON.stringify({ aheadSec: 90, concurrency: 6 });
+localStorage.douyuAccelerator = JSON.stringify({ aheadSec: 90, concurrency: 3 });
 ```
 
 | Setting | Default | What it does |
 |---|---|---|
 | `aheadSec` | 90 (10–600) | How far past the playhead to download |
-| `concurrency` | 6 (1–16) | Downloads at once |
+| `concurrency` | 3 (1–4) | Downloads at once. More would take the connections the player needs |
 | `enabled` | `true` | `false` turns the script off on this browser |
 
 `window.__douyuAccelerator.status()` in the console shows what it is doing.
@@ -58,3 +58,7 @@ localStorage.douyuAccelerator = JSON.stringify({ aheadSec: 90, concurrency: 6 })
   lines and a 线路 menu of their own.
 - The first few seconds after you open a video or seek still come from a cold edge, so expect
   one short stall there.
+- It cannot make the edge pull from China faster than it does. On a replay nobody has watched,
+  that was about 10 Mbps in total in one test, just above what 2K60 needs (about 9.5 Mbps). 2K60
+  then plays but with little buffer to spare; pausing for a minute after you start or seek
+  builds some up.
