@@ -47,6 +47,25 @@ So there is no line to switch to, unlike Bilibili's interchangeable `upos-*` mir
   and 6 at once gave 9.5, 11.3 and about 11 Mbps in total. 2K60 segments average 7.2 MB per 6 s
   (9.6 Mbps), so on that day 2K60 was just sustainable and no setting would give more headroom.
 
+## Downloading in a sandboxed frame (measured 2026-11-28)
+
+- Clean test, nothing else playing in the tab: cold 1080p60 segments, 3 parallel gave
+  8.3 Mbps, 6 parallel 17.4 Mbps, about 2.9 Mbps each. So parallelism does scale. The earlier
+  "3, 4 and 6 give about the same" numbers were measured while the player played in the same
+  tab and are wrong about this.
+- 1080p60 segments: median 8.2 Mbps, p90 9.7, max 10.9. 2K60: mean 10.2, max 13.2.
+- Chrome's 6-connections-per-host limit is per connection pool, and the pool is keyed by the
+  network partition. A `sandbox="allow-scripts"` srcdoc iframe has an opaque origin and so its
+  own pool. Test: with 6 cold downloads holding the page's connections, a warm segment took
+  11.1 s from the page (queued) and 1.2 s from the frame. The CDN sends ACAO `*`, so the frame
+  (Origin `null`) can fetch segments. `credentials: 'include'` fails CORS, so that pool is out.
+- Since 0.1.3 the script runs its downloads in such a frame, talking to it over a
+  MessageChannel. The player keeps all 6 page connections and we use 6 in the frame. Seek to a
+  fresh spot, 90 s: 1080p60 smooth from 20 s with the player's buffer at its ~80 s maximum
+  from 55 s on. 2K60 smooth from 16 s, ~80 s buffer from 45 s on. 0.1.2 at 1080p60 for
+  comparison: smooth from 26 s, buffer stuck at 21–26 s.
+- Douyu's VOD player uses `maxBufferTime: 80` (video.js), so ~80 s ahead is all it buffers.
+
 ## After a seek (measured 2026-11-28, 2K60, fresh positions)
 
 - The edge fills a cold file from China once, front to back, at about 5–6 Mbps. Byte ranges
