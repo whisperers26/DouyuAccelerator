@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Douyu Accelerator
 // @namespace    https://github.com/whisperers26/DouyuAccelerator
-// @version      0.1.0
+// @version      0.1.1
 // @description  Stops 1080p60/2K stutter on Douyu video replays: downloads upcoming segments in parallel so the CDN edge has them cached before the player asks.
 // @author       whisperers26
 // @match        https://v.douyu.com/show/*
