@@ -43,9 +43,8 @@ So there is no line to switch to, unlike Bilibili's interchangeable `upos-*` mir
   stalls and restarts on 2K60. Hence `concurrency` 3 by default, 4 at most.
 - When the player asks for a segment we are still downloading, the edge answers it as soon as
   our fill finishes (both end at the same moment), so a prefetch that is under way still helps.
-- Cold throughput did not grow with more downloads: on a fresh 2K60 (`1440p60a`) replay, 3, 4
-  and 6 at once gave 9.5, 11.3 and about 11 Mbps in total. 2K60 segments average 7.2 MB per 6 s
-  (9.6 Mbps), so on that day 2K60 was just sustainable and no setting would give more headroom.
+- (Superseded, see the next section: measured while the player played in the same tab, 3, 4
+  and 6 downloads seemed to give the same ~10-11 Mbps. A clean test showed ~2.9 Mbps each.)
 
 ## Downloading in a sandboxed frame (measured 2026-11-28)
 
