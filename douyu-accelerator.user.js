@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Douyu Accelerator
 // @namespace    https://github.com/whisperers26/DouyuAccelerator
-// @version      0.1.2
+// @version      0.1.3
 // @description  Stops 1080p60/2K stutter on Douyu video replays: downloads upcoming segments in parallel so the CDN edge has them cached before the player asks.
 // @author       whisperers26
 // @match        https://v.douyu.com/show/*
@@ -18,12 +18,16 @@
 
   const TAG = '[douyu-accelerator]';
   const STORAGE_KEY = 'douyuAccelerator';
-  const DEFAULTS = Object.freeze({ enabled: true, aheadSec: 90, concurrency: 3 });
-  // The CDN only speaks HTTP/1.1 and Chrome opens at most 6 connections per host. Our
-  // downloads must leave room for the player's own segment and playlist requests: a player
-  // request queued behind ours hits its 12 s timeout, and after 5 failed attempts the player
-  // gives up and restarts the video.
-  const MAX_CONCURRENCY = 4;
+  // Each cold download gets about 3 Mbps from the edge, so 6 at once (~17 Mbps) stay ahead of
+  // 2K60 (~10 Mbps). The CDN only speaks HTTP/1.1 and Chrome opens at most 6 connections per
+  // host per connection pool: 6 fit in the download frame's own pool.
+  const DEFAULTS = Object.freeze({ enabled: true, aheadSec: 90, concurrency: 6 });
+  const MAX_CONCURRENCY = 6;
+  // Downloading in the page instead shares the pool with the player and must leave it room:
+  // a player request queued behind ours hits its 12 s timeout, and after 5 failed attempts
+  // the player gives up and restarts the video.
+  const MAX_PAGE_CONCURRENCY = 4;
+  const FRAME_TIMEOUT_MS = 5000;
   const MAX_ATTEMPTS = 3;
   const TICK_MS = 1000;
 
@@ -163,6 +167,109 @@
     return time;
   }
 
+  // ---- where downloads run ----
+
+  // Reads a response to the end and returns its size: the edge only keeps a segment it
+  // delivered completely, and the bytes themselves are not needed.
+  async function readToEnd(fetchFn, url, signal) {
+    const res = await fetchFn(url, { cache: 'no-store', signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const reader = res.body.getReader();
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return bytes;
+      bytes += value.byteLength;
+    }
+  }
+
+  // In-page downloads share the page's connections with the player: the CDN only speaks
+  // HTTP/1.1, so Chrome opens 6 per host. Used only when the frame below cannot start.
+  function pageTransport(win) {
+    return { kind: 'page', fetchToEnd: (url, signal) => readToEnd(win.fetch.bind(win), url, signal) };
+  }
+
+  // A hidden sandboxed iframe has an opaque origin, so Chrome gives it its own pool of
+  // connections. Downloads there never queue the player's requests. The CDN answers any
+  // origin. Talks over a MessageChannel so the page's own message listeners never see it.
+  const FRAME_SCRIPT = `
+    let port = null;
+    const ctls = new Map();
+    ${readToEnd.toString()}
+    addEventListener('message', (e) => {
+      if (port || e.source !== parent || !e.ports[0]) return;
+      port = e.ports[0];
+      port.onmessage = async ({ data: m }) => {
+        if (m.type === 'abort') { const c = ctls.get(m.id); if (c) c.abort(); return; }
+        const ctl = new AbortController();
+        ctls.set(m.id, ctl);
+        try {
+          port.postMessage({ id: m.id, ok: true, bytes: await readToEnd(fetch, m.url, ctl.signal) });
+        } catch (err) {
+          port.postMessage({ id: m.id, ok: false, message: String(err && err.message) });
+        } finally {
+          ctls.delete(m.id);
+        }
+      };
+      port.postMessage({ ready: true });
+    });`;
+
+  function frameTransport(win, timeoutMs) {
+    return new Promise((resolve) => {
+      const doc = win.document;
+      const frame = doc.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.tabIndex = -1;
+      frame.style.cssText = 'display:none!important';
+      frame.srcdoc = '<script>' + FRAME_SCRIPT + '<\/script>';
+      const channel = new win.MessageChannel();
+      const port = channel.port1;
+      const pending = new Map();
+      let nextId = 0;
+      const timer = win.setTimeout(() => {
+        frame.remove();
+        resolve(null);
+      }, timeoutMs);
+      const transport = {
+        kind: 'frame',
+        get alive() {
+          return frame.isConnected;
+        },
+        fetchToEnd(url, signal) {
+          return new Promise((res, rej) => {
+            const id = ++nextId;
+            pending.set(id, { res, rej });
+            signal.addEventListener(
+              'abort',
+              () => {
+                if (!pending.delete(id)) return;
+                port.postMessage({ type: 'abort', id });
+                rej(new Error('aborted'));
+              },
+              { once: true },
+            );
+            port.postMessage({ type: 'get', id, url });
+          });
+        },
+      };
+      port.onmessage = ({ data: m }) => {
+        if (m.ready) {
+          win.clearTimeout(timer);
+          resolve(transport);
+          return;
+        }
+        const p = pending.get(m.id);
+        if (!p) return;
+        pending.delete(m.id);
+        if (m.ok) p.res(m.bytes);
+        else p.rej(new Error(m.message));
+      };
+      frame.addEventListener('load', () => frame.contentWindow.postMessage('port', '*', [channel.port2]), { once: true });
+      (doc.body || doc.documentElement).appendChild(frame);
+    });
+  }
+
   function start(win) {
     let config;
     try {
@@ -214,17 +321,8 @@
       const segment = state.segments[index];
       const ctl = new AbortController();
       state.inflight.set(index, ctl);
-      let bytes = 0;
       try {
-        const res = await win.fetch(segment.url, { cache: 'no-store', signal: ctl.signal });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        // Read to the end: the edge only keeps a segment it delivered completely.
-        const reader = res.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          bytes += value.byteLength;
-        }
+        const bytes = await transport.fetchToEnd(segment.url, ctl.signal);
         if (generation !== state.generation) return;
         state.done.add(index);
         state.stats.completed++;
@@ -243,8 +341,32 @@
       }
     }
 
+    let transport = null;
+    let transportStarting = false;
+
+    // The frame transport once it is ready; the page transport if the frame did not start or
+    // was removed from the page; null while the frame is still starting.
+    function currentTransport() {
+      if (transport && transport.kind === 'frame' && !transport.alive) {
+        for (const ctl of state.inflight.values()) ctl.abort();
+        transport = pageTransport(win);
+        console.info(TAG, 'download frame was removed, downloading in the page');
+      }
+      if (transport || transportStarting || !win.document.body) return transport;
+      transportStarting = true;
+      frameTransport(win, FRAME_TIMEOUT_MS)
+        .catch(() => null)
+        .then((t) => {
+          transport = t || pageTransport(win);
+          console.info(TAG, 'downloading in the ' + transport.kind);
+        });
+      return null;
+    }
+
     function tick() {
       if (!state.segments.length) return;
+      const t = currentTransport();
+      if (!t) return;
       if (!state.video || !state.video.isConnected) state.video = findMainVideo(win.document.documentElement);
       const video = state.video;
       if (!video || video.readyState === 0) return;
@@ -254,7 +376,7 @@
         currentTime,
         bufferedEnd: bufferedEndAt(video, currentTime),
         aheadSec: config.aheadSec,
-        concurrency: config.concurrency,
+        concurrency: t.kind === 'page' ? Math.min(config.concurrency, MAX_PAGE_CONCURRENCY) : config.concurrency,
         done: state.done,
         inflight: new Set(state.inflight.keys()),
         failures: state.failures,
@@ -302,6 +424,7 @@
         const current = video ? segmentIndexAt(state.segments, video.currentTime) : -1;
         return {
           playlist: state.playlistUrl && redactUrl(state.playlistUrl),
+          downloadingIn: transport ? transport.kind : 'starting',
           segments: state.segments.length,
           playingSegment: current,
           inflight: [...state.inflight.keys()].sort((a, b) => a - b),
