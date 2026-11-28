@@ -30,6 +30,23 @@ So there is no line to switch to, unlike Bilibili's interchangeable `upos-*` mir
 - Segment responses allow CORS from `v.douyu.com`, so the page can fetch them too. They do not
   send `Timing-Allow-Origin`, so performance entries show URL and duration but not sizes.
 
+## The player's request limits (measured 2026-11-28)
+
+- The segment host speaks **HTTP/1.1 only** (ALPN offers no `h2`), so Chrome opens at most 6
+  connections to it, shared by the player and the script.
+- Douyu's HLS loader (`nomodule-vendor-collectService-*.js`) gives each segment request a
+  timeout of `max(2 s × duration, 10 s)`, i.e. 12 s for a 6 s segment, and `tsRetryTimes: 4`
+  with 1 s between attempts. Every retry starts from zero. When all 5 attempts fail while the
+  player is waiting, it raises a fatal error; the owner sees the video reload from the start.
+- A request queued behind 6 of ours counts its queue time against those 12 s. With
+  `concurrency: 6` the player timed out on almost every cold segment, which is what caused the
+  stalls and restarts on 2K60. Hence `concurrency` 3 by default, 4 at most.
+- When the player asks for a segment we are still downloading, the edge answers it as soon as
+  our fill finishes (both end at the same moment), so a prefetch that is under way still helps.
+- Cold throughput did not grow with more downloads: on a fresh 2K60 (`1440p60a`) replay, 3, 4
+  and 6 at once gave 9.5, 11.3 and about 11 Mbps in total. 2K60 segments average 7.2 MB per 6 s
+  (9.6 Mbps), so on that day 2K60 was just sustainable and no setting would give more headroom.
+
 ## Why it stutters
 
 | Segment state on the CDN edge | Throughput (one request) |
